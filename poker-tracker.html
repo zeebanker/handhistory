@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0a1628">
+<title>Hand Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --fm:'Plus Jakarta Sans',sans-serif;--fb:'Plus Jakarta Sans',sans-serif;--fc:'Plus Jakarta Sans',sans-serif;
+  --bg:#0a1628;--bg2:#0f1d33;--bg3:#162544;--bg4:#1c3058;
+  --border:#1e3460;--orange:#ff6b2b;--orange2:#ff8c42;
+  --orange-bg:rgba(255,107,43,.12);--gold:#ffc145;--gold-bg:rgba(255,193,69,.1);
+  --white:#fff;--w90:rgba(255,255,255,.9);--w70:rgba(255,255,255,.7);
+  --w50:rgba(255,255,255,.5);--w30:rgba(255,255,255,.3);--w15:rgba(255,255,255,.15);--w08:rgba(255,255,255,.08);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0;padding:0}
+html,body,#root{height:100%;overflow:hidden}
+body{font-family:var(--fb);-webkit-font-smoothing:antialiased;background:var(--bg);color:var(--white)}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none}
+input[type=number]{-moz-appearance:textfield}
+button{font-family:var(--fb)}
+@keyframes slideUp{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@keyframes slideInRight{from{opacity:0;transform:translateX(30px)}to{opacity:1;transform:translateX(0)}}
+@keyframes slideInLeft{from{opacity:0;transform:translateX(-30px)}to{opacity:1;transform:translateX(0)}}
+@keyframes panelSwap{from{opacity:0;transform:scale(.97) translateY(6px)}to{opacity:1;transform:scale(1) translateY(0)}}
+@keyframes tabGlow{0%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 20px 2px currentColor}100%{box-shadow:0 0 0 0 transparent}}
+@keyframes seatReveal{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script>
+"use strict";
+var h=React.createElement;
+var useState=React.useState,useEffect=React.useEffect,useRef=React.useRef,useMemo=React.useMemo,Fragment=React.Fragment;
+
+var SUITS=["♠","♥","♦","♣"],SK=["s","h","d","c"];
+var RANKS=["A","K","Q","J","T","9","8","7","6","5","4","3","2"];
+var SCLR={s:"#e2e8f0",h:"#ff6b2b",d:"#ff6b2b",c:"#e2e8f0"};
+var STO=["preflop","flop","turn","river"];
+var STL={preflop:"PRE-FLOP",flop:"FLOP",turn:"TURN",river:"RIVER"};
+var STCR={preflop:"#3b82f6",flop:"#60a5fa",turn:"#ff6b2b",river:"#e2e8f0"};
+var STBG={preflop:"rgba(59,130,246,.15)",flop:"rgba(96,165,250,.15)",turn:"rgba(255,107,43,.15)",river:"rgba(226,232,240,.12)"};
+var AD={fold:"F",check:"X",call:"C",bet:"B",raise:"R",reraise:"RR",allin:"AI",limp:"L"};
+var AL={fold:"FOLD",check:"CHECK",call:"CALL",bet:"BET",raise:"RAISE",reraise:"RE-RAISE",allin:"ALL-IN",limp:"LIMP"};
+var ACR={fold:"#808080",check:"#b0b0b0",call:"#60a5fa",bet:"#ff6b2b",raise:"#ff6b2b",reraise:"#ff8c42",allin:"#ffa366",limp:"#93c5fd"};
+var ACBG={fold:"rgba(128,128,128,.08)",check:"rgba(176,176,176,.08)",call:"rgba(96,165,250,.12)",bet:"rgba(255,107,43,.12)",raise:"rgba(255,107,43,.12)",reraise:"rgba(255,140,66,.12)",allin:"rgba(255,163,102,.15)",limp:"rgba(147,197,253,.12)"};
+var NA=new Set(["bet","raise","reraise","allin"]);
+var POS9=["BTN","SB","BB","UTG","UTG+1","MP","MP+1","HJ","CO"];
+
+function ld(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}}
+function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+function gaa(st, actions, seatPos){
+  // seatPos = "BTN","SB","BB","UTG", etc for the seat about to act
+  // actions = array of all actions on this street so far
+  
+  if(!actions || actions.length === 0){
+    // First to act on this street
+    if(st === "preflop") return ["fold","limp","raise","allin"];
+    // Postflop first to act
+    return ["check","bet","allin","fold"];
+  }
+  
+  // Find the last non-fold action
+  var lastAgg = null;
+  for(var i = actions.length - 1; i >= 0; i--){
+    if(actions[i].action !== "fold"){ lastAgg = actions[i].action; break; }
+  }
+  if(lastAgg === null) {
+    // Everyone before folded
+    if(st === "preflop") return ["fold","limp","raise","allin"];
+    return ["check","bet","allin","fold"];
+  }
+  
+  // Check if there's been a raise/reraise on this street
+  var hasRaise = false;
+  for(var j = 0; j < actions.length; j++){
+    if(actions[j].action === "raise" || actions[j].action === "reraise"){ hasRaise = true; break; }
+  }
+  
+  if(st === "preflop"){
+    // After a raise or reraise
+    if(lastAgg === "raise" || lastAgg === "reraise"){
+      return ["fold","call","reraise","allin"];
+    }
+    // After all-in
+    if(lastAgg === "allin"){
+      return ["fold","call","allin"];
+    }
+    // After a limp (no raise yet)
+    if(lastAgg === "limp"){
+      // SB special case: fold, call (complete the SB), raise, all-in
+      if(seatPos === "SB") return ["fold","call","raise","allin"];
+      // BB special case: fold, check (option), raise, all-in
+      if(seatPos === "BB") return ["fold","check","raise","allin"];
+      // Everyone else can still limp, raise, fold, all-in
+      return ["fold","limp","raise","allin"];
+    }
+    // After a call (someone called a raise — action may continue)
+    if(lastAgg === "call"){
+      // If there was a raise, subsequent callers also get call/reraise/fold/allin
+      if(hasRaise) return ["fold","call","reraise","allin"];
+      // Call after limps (SB completed) — treat like limp for remaining players
+      if(seatPos === "BB") return ["fold","check","raise","allin"];
+      return ["fold","limp","raise","allin"];
+    }
+    // After a check (BB checked)
+    if(lastAgg === "check"){
+      return []; // preflop street done if BB checks
+    }
+    return [];
+  }
+  
+  // ── POSTFLOP (flop, turn, river) ──
+  
+  // After a check
+  if(lastAgg === "check"){
+    return ["check","bet","allin","fold"];
+  }
+  // After a bet, raise, or reraise
+  if(lastAgg === "bet" || lastAgg === "raise" || lastAgg === "reraise"){
+    return ["fold","call","reraise","allin"];
+  }
+  // After all-in
+  if(lastAgg === "allin"){
+    return ["fold","call","allin"];
+  }
+  // After a call
+  if(lastAgg === "call"){
+    // If there was a bet/raise, other players still need to act
+    var hasBetOrRaise = false;
+    for(var k = 0; k < actions.length; k++){
+      if(actions[k].action === "bet" || actions[k].action === "raise" || actions[k].action === "reraise"){ hasBetOrRaise = true; break; }
+    }
+    if(hasBetOrRaise) return ["fold","call","reraise","allin"];
+    return []; // all checked around
+  }
+  
+  return [];
+}
+function gla(a){if(!a||!a.length)return null;for(var i=a.length-1;i>=0;i--)if(a[i].action!=="fold")return a[i].action;return null}
+function getPos(d,n){var m={};for(var i=0;i<n;i++){m[((d-1+i)%n)+1]=POS9[i]}return m}
+
+function btn(bg,c){return{height:28,border:"none",borderRadius:4,padding:"0 12px",
+  fontSize:11,fontWeight:800,cursor:"pointer",background:bg,color:c,
+  fontFamily:"var(--fc)",letterSpacing:1,textTransform:"uppercase"}}
+
+// ── Card Picker ──
+function CP(props){
+  var value=props.value,onChange=props.onChange,label=props.label;
+  var used=props.usedCards||[];
+  var align=props.align||"left"; // "left" or "right"
+  var s=useState(false),open=s[0],setOpen=s[1];
+  var s2=useState("suit"),step=s2[0],setStep=s2[1];
+  var s3=useState(null),suit=s3[0],setSuit=s3[1];
+  var ref=useRef(null);
+  useEffect(function(){
+    var cl=function(e){if(ref.current&&!ref.current.contains(e.target)){setOpen(false);setStep("suit")}};
+    document.addEventListener("mousedown",cl);document.addEventListener("touchstart",cl,{passive:true});
+    return function(){document.removeEventListener("mousedown",cl);document.removeEventListener("touchstart",cl)};
+  },[]);
+  function isUsed(s,r){
+    for(var i=0;i<used.length;i++){
+      if(used[i]&&used[i].suit===s&&used[i].rank===r) return true;
+    }
+    return false;
+  }
+  var children=[
+    h("button",{onClick:function(){setOpen(!open);setStep("suit")},style:{
+      minWidth:value?36:28,height:32,border:"none",borderRadius:6,
+      background:"transparent",cursor:"pointer",
+      display:"flex",alignItems:"center",justifyContent:"center",
+      fontSize:14,fontWeight:800,color:value?SCLR[value.suit]:"rgba(255,255,255,.3)",
+      fontFamily:"var(--fm)",padding:value?"0 2px":0
+    }},value?value.rank+SUITS[SK.indexOf(value.suit)]:label)
+  ];
+  if(open){
+    var popup;
+    if(step==="suit"){
+      var btns=SK.map(function(s,i){
+        return h("button",{key:s,onClick:function(){setSuit(s);setStep("rank")},style:{
+          width:34,height:38,border:"none",borderRadius:6,cursor:"pointer",
+          background:"transparent",color:SCLR[s],fontSize:20,
+          display:"flex",alignItems:"center",justifyContent:"center",padding:0
+        }},SUITS[i]);
+      });
+      if(value){
+        btns.push(h("button",{key:"x",onClick:function(e){e.stopPropagation();onChange(null);setOpen(false);setStep("suit")},style:{
+          width:34,height:38,border:"none",borderRadius:6,cursor:"pointer",
+          background:"rgba(255,107,43,.12)",color:"#ff6b2b",fontSize:11,fontWeight:700,
+          display:"flex",alignItems:"center",justifyContent:"center"
+        }},"✕"));
+      }
+      popup=h("div",{style:{display:"flex",gap:6,justifyContent:"center"}},btns);
+    } else {
+      popup=h("div",{style:{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:4}},
+        RANKS.map(function(r){
+          var taken=isUsed(suit,r);
+          return h("button",{key:r,disabled:taken,onClick:function(){if(!taken){onChange({suit:suit,rank:r});setOpen(false);setStep("suit")}},style:{
+            height:36,border:"none",borderRadius:6,
+            cursor:taken?"default":"pointer",
+            background:"transparent",
+            color:taken?"rgba(255,255,255,.15)":SCLR[suit],
+            fontSize:14,fontWeight:700,fontFamily:"var(--fm)",
+            opacity:taken?.3:1
+          }},r)
+        }));
+    }
+    var popStyle={
+      position:"absolute",top:36,
+      background:"#162544",border:"2px solid #1e3460",borderRadius:10,
+      zIndex:200,padding:8,boxShadow:"0 12px 32px rgba(0,0,0,.5)",
+      minWidth:step==="suit"?150:180,animation:"fadeIn .12s ease"
+    };
+    if(align==="right"){popStyle.right=0}else{popStyle.left=0}
+    children.push(h("div",{style:popStyle},popup));
+  }
+  return h("div",{ref:ref,style:{position:"relative",display:"inline-block"}},children);
+}
+
+// ── Main App ──
+function App(){
+  var S=9;
+  var sns=useMemo(function(){var a=[];for(var i=1;i<=S;i++)a.push(i);return a},[]);
+  var s1=useState(25),sb=s1[0],setSb=s1[1];
+  var s2=useState(50),bb=s2[0],setBb=s2[1];
+  var s3=useState(0),ante=s3[0],setAnte=s3[1];
+  var s4=useState(1),hero=s4[0],setHero=s4[1];
+  var s5=useState(1),dlr=s5[0],setDlr=s5[1];
+  var s6=useState({f1:null,f2:null,f3:null,turn:null,river:null}),brd=s6[0],setBrd=s6[1];
+  var s6b=useState({c1:null,c2:null}),heroCards=s6b[0],setHeroCards=s6b[1];
+  var s7=useState({preflop:[],flop:[],turn:[],river:[]}),sa=s7[0],setSa=s7[1];
+  var s7b=useState({}),notes=s7b[0],setNotes=s7b[1]; // key: "street-actionIdx" => note text
+  var s7c=useState(null),editingNote=s7c[0],setEditingNote=s7c[1]; // which noteKey is being edited
+  var s8=useState("preflop"),as_=s8[0],setAs=s8[1];
+  var s9=useState({}),folded=s9[0],setFolded=s9[1];
+  var s10=useState(null),sel=s10[0],setSel=s10[1];
+  var s11=useState(null),pa=s11[0],setPa=s11[1];
+  var s12=useState(""),ai=s12[0],setAi=s12[1];
+  var s13=useState([]),hands=s13[0],setHands=s13[1];
+  var s14=useState(false),hist=s14[0],setHist=s14[1];
+  var s15=useState(0),animKey=s15[0],setAnimKey=s15[1];
+  var s16=useState(false),showSummary=s16[0],setShowSummary=s16[1];
+  var posMap=useMemo(function(){return getPos(dlr,S)},[dlr]);
+
+  useEffect(function(){var d=ld("pk9");if(d){
+    if(d.sb!=null)setSb(d.sb);if(d.bb!=null)setBb(d.bb);if(d.ante!=null)setAnte(d.ante);
+    if(d.hero)setHero(d.hero);if(d.dlr)setDlr(d.dlr);if(d.hands)setHands(d.hands);
+    if(d.brd)setBrd(d.brd);if(d.heroCards)setHeroCards(d.heroCards);
+    if(d.sa)setSa(d.sa);if(d.folded)setFolded(d.folded);
+    if(d.notes)setNotes(d.notes);if(d.as_)setAs(d.as_);
+  }},[]);
+  useEffect(function(){sv("pk9",{sb:sb,bb:bb,ante:ante,hero:hero,dlr:dlr,hands:hands,
+    brd:brd,heroCards:heroCards,sa:sa,folded:folded,notes:notes,as_:as_})},[sb,bb,ante,hero,dlr,hands,brd,heroCards,sa,folded,notes,as_]);
+
+  // Auto-advance street when action is complete
+  useEffect(function(){
+    var curActs = sa[as_] || [];
+    if(curActs.length === 0) return;
+    
+    // Count non-folded seats
+    var activeSeatCount = S;
+    for(var seat in folded){ activeSeatCount--; }
+    
+    // If only 1 player left, hand is over — show summary
+    if(activeSeatCount <= 1){
+      var t3=setTimeout(function(){setShowSummary(true)},400);
+      return function(){clearTimeout(t3)};
+    }
+    
+    // Find last aggression index (raise, reraise, bet, allin, limp)
+    var lastAggIdx = -1;
+    var lastAggAction = null;
+    for(var i = curActs.length - 1; i >= 0; i--){
+      var act = curActs[i].action;
+      if(act === "raise" || act === "reraise" || act === "bet" || act === "allin" || act === "limp"){
+        lastAggIdx = i;
+        lastAggAction = act;
+        break;
+      }
+    }
+    
+    // Special case: BB checks preflop after limps — street done
+    var lastNonFold = null;
+    for(var j = curActs.length - 1; j >= 0; j--){
+      if(curActs[j].action !== "fold"){ lastNonFold = curActs[j]; break; }
+    }
+    if(lastNonFold && lastNonFold.action === "check" && as_ === "preflop"){
+      // BB checked, street over
+      var idx0 = STO.indexOf(as_);
+      if(idx0 < 3){
+        var t0 = setTimeout(function(){
+          setAs(STO[idx0 + 1]); setSel(null); setPa(null);
+          setAnimKey(function(k){ return k + 1 });
+        }, 600);
+        return function(){ clearTimeout(t0) };
+      } else {
+        var t0b = setTimeout(function(){setShowSummary(true)},400);
+        return function(){clearTimeout(t0b)};
+      }
+      return;
+    }
+    
+    // If no aggression yet and no check, street isn't done
+    // (people are still folding/limping but someone needs to raise or BB needs to check)
+    if(lastAggIdx === -1 && !(lastNonFold && lastNonFold.action === "check")) return;
+    
+    // Postflop: if everyone checked (no bet/raise), street is done
+    if(as_ !== "preflop" && lastAggAction === null){
+      // Check if all active seats have checked
+      var checkedSeats = {};
+      for(var c = 0; c < curActs.length; c++){
+        if(curActs[c].action === "check") checkedSeats[curActs[c].seat] = true;
+      }
+      var allChecked = true;
+      for(var s = 1; s <= S; s++){
+        if(s in folded) continue;
+        if(!checkedSeats[s]){ allChecked = false; break; }
+      }
+      if(allChecked){
+        var idx1 = STO.indexOf(as_);
+        if(idx1 < 3){
+          var t1 = setTimeout(function(){
+            setAs(STO[idx1 + 1]); setSel(null); setPa(null);
+            setAnimKey(function(k){ return k + 1 });
+          }, 600);
+          return function(){ clearTimeout(t1) };
+        } else {
+          var t1b = setTimeout(function(){setShowSummary(true)},400);
+          return function(){clearTimeout(t1b)};
+        }
+      }
+      return;
+    }
+    
+    // Count seats that acted AFTER the last aggression (calls or folds)
+    // The aggressor counts as having acted
+    if(lastAggIdx === -1) return;
+    
+    var actedSince = {};
+    actedSince[curActs[lastAggIdx].seat] = true;
+    for(var k = lastAggIdx + 1; k < curActs.length; k++){
+      actedSince[curActs[k].seat] = true;
+    }
+    
+    // Check: has every active (non-folded) seat acted since last aggression?
+    var allActed = true;
+    for(var seat2 = 1; seat2 <= S; seat2++){
+      if(seat2 in folded) continue;
+      if(!actedSince[seat2]){ allActed = false; break; }
+    }
+    
+    // Also check: if last aggression was allin, we only need calls/folds from everyone else
+    // If there's an allin and everyone else called or folded, done
+    
+    if(allActed){
+      // Check if someone is all-in and everyone else called/folded
+      // In that case, no more action on future streets — go straight to summary
+      var hasAllin = false;
+      // Check all streets for all-in actions from active (non-folded) players
+      for(var si2=0;si2<STO.length;si2++){
+        var stActs=sa[STO[si2]]||[];
+        for(var ai3=0;ai3<stActs.length;ai3++){
+          if(stActs[ai3].action==="allin" && !(stActs[ai3].seat in folded)){
+            hasAllin=true;break;
+          }
+        }
+        if(hasAllin)break;
+      }
+      
+      if(hasAllin){
+        // All-in detected and action complete — hand is over, show summary
+        var tAI=setTimeout(function(){setShowSummary(true)},400);
+        return function(){clearTimeout(tAI)};
+      }
+      
+      var idx2 = STO.indexOf(as_);
+      if(idx2 < 3){
+        var t2 = setTimeout(function(){
+          setAs(STO[idx2 + 1]); setSel(null); setPa(null);
+          setAnimKey(function(k){ return k + 1 });
+        }, 600);
+        return function(){ clearTimeout(t2) };
+      } else {
+        var t2b = setTimeout(function(){setShowSummary(true)},400);
+        return function(){clearTimeout(t2b)};
+      }
+    }
+  },[sa, as_, folded]);
+
+  // Auto-select first-to-act when street or dealer changes
+  useEffect(function(){
+    if(sel===null || sel===undefined){
+      var order=getSeatOrder();
+      for(var i=0;i<order.length;i++){
+        if(!isFoldedAny(order[i])){setSel(order[i]);break}
+      }
+    }
+  },[as_,dlr]);
+
+  var ca=sa[as_]||[];
+  var seatPosition = sel !== null ? posMap[sel] : null;
+  var av=gaa(as_,ca,seatPosition);
+
+  // Collect all selected cards (board + hero) for the card picker to exclude
+  var usedCards=[brd.f1,brd.f2,brd.f3,brd.turn,brd.river,heroCards.c1,heroCards.c2].filter(Boolean);
+
+  function rec(action,amt){
+    if(sel===null)return;
+    var obj={seat:sel,action:action,amount:action==="limp"?bb:(amt||null),time:Date.now()};
+    setSa(function(p){var n={};for(var k in p)n[k]=p[k].slice();n[as_]=n[as_].concat([obj]);return n});
+    if(action==="fold"){
+      setFolded(function(p){var n={};for(var k in p)n[k]=p[k];n[sel]=as_;return n});
+      // Advance to next non-folded seat (need to skip current + newly folded)
+      var nxt=getNextSeat(sel);
+      // If nxt is the seat we just folded, skip again
+      setSel(nxt);
+    } else {
+      // Advance to next seat in order
+      var nxt2=getNextSeat(sel);
+      setSel(nxt2);
+    }
+    setPa(null);setAi("");
+  }
+  function tap(a){if(NA.has(a)){setPa(a);setAi("")}else{rec(a)}}
+  function sub(){if(pa)rec(pa,ai?parseInt(ai):null)}
+  function adv(){var i=STO.indexOf(as_);if(i<3){setAs(STO[i+1]);setSel(null);setPa(null);setAnimKey(function(k){return k+1})}}
+  function buildHand(){
+    return {id:Date.now(),num:hands.length+1,sb:sb,bb:bb,ante:ante,hero:hero,dlr:dlr,
+      board:{f1:brd.f1,f2:brd.f2,f3:brd.f3,turn:brd.turn,river:brd.river},
+      heroCards:{c1:heroCards.c1,c2:heroCards.c2},
+      notes:JSON.parse(JSON.stringify(notes)),
+      sa:JSON.parse(JSON.stringify(sa)),time:new Date().toISOString()};
+  }
+  function sav(){
+    // Save current hand without advancing
+    var hand=buildHand();
+    setHands(function(p){
+      // Replace if same hand num exists, otherwise add
+      var found=false;
+      var updated=p.map(function(h2){if(h2.num===hand.num){found=true;return hand}return h2});
+      if(!found) updated=p.concat([hand]);
+      return updated;
+    });
+  }
+  function nextHand(){
+    // Save and advance to next hand
+    var hand=buildHand();
+    setHands(function(p){
+      var found=false;
+      var updated=p.map(function(h2){if(h2.num===hand.num){found=true;return hand}return h2});
+      if(!found) updated=p.concat([hand]);
+      return updated;
+    });
+    setDlr(function(d){return(d%S)+1});
+    rst();
+  }
+  function rst(){
+    setBrd({f1:null,f2:null,f3:null,turn:null,river:null});
+    setHeroCards({c1:null,c2:null});
+    setSa({preflop:[],flop:[],turn:[],river:[]});
+    setNotes({});setEditingNote(null);setShowSummary(false);
+    setFolded({});setPa(null);setAi("");
+    setAs("preflop");
+    setSel(null);
+    setAnimKey(function(k){return k+1});
+  }
+  function undo(){
+    var acts=sa[as_];if(!acts||!acts.length)return;
+    var rm=acts[acts.length-1];
+    setSa(function(p){var n={};for(var k in p)n[k]=p[k].slice();n[as_]=n[as_].slice(0,-1);return n});
+    if(rm.action==="fold")setFolded(function(p){var n={};for(var k in p)n[k]=p[k];delete n[rm.seat];return n});
+  }
+  function isFoldedBefore(seat){
+    // Returns true if seat folded on a previous street (should be hidden)
+    if(!(seat in folded)) return false;
+    return STO.indexOf(folded[seat]) < STO.indexOf(as_);
+  }
+  function isFoldedAny(seat){
+    // Returns true if seat has folded at all (can't act anymore)
+    return seat in folded;
+  }
+  function pick(seat){if(isFoldedAny(seat))return;setSel(seat);setPa(null);setAi("")}
+  function seatActs(seat){return ca.filter(function(a){return a.seat===seat})}
+  function stCnt(st){return(sa[st]||[]).length}
+  function bCards(st){
+    if(st==="flop")return[brd.f1,brd.f2,brd.f3].filter(Boolean);
+    if(st==="turn")return brd.turn?[brd.turn]:[];
+    if(st==="river")return brd.river?[brd.river]:[];
+    return[];
+  }
+
+  var ni={width:52,height:32,border:"none",borderRadius:6,
+    padding:"0 6px",fontSize:15,background:"transparent",color:"#ff6b2b",
+    outline:"none",fontFamily:"var(--fm)",textAlign:"center",fontWeight:800};
+
+  // ── Seat ordering by street ──
+  // Pre-flop: UTG first → ... → SB → BB last
+  // Post-flop: SB first → BB → UTG → ... → BTN last
+  function getSeatOrder(){
+    var order=[];
+    if(as_==="preflop"){
+      // UTG is 3 seats left of dealer
+      for(var i=0;i<S;i++){
+        order.push(((dlr-1+3+i)%S)+1); // UTG,UTG+1,...,BTN,SB,BB
+      }
+    } else {
+      // SB is 1 seat left of dealer
+      for(var i=0;i<S;i++){
+        order.push(((dlr-1+1+i)%S)+1); // SB,BB,UTG,...,BTN
+      }
+    }
+    return order;
+  }
+  var seatOrder=getSeatOrder();
+
+  // ── Find next seat to act (skip folded, skip those already acted since last aggression) ──
+  function getNextSeat(afterSeat){
+    var order=seatOrder;
+    var startIdx=afterSeat?order.indexOf(afterSeat):-1;
+    for(var i=1;i<=S;i++){
+      var seat=order[(startIdx+i)%S];
+      if(isFoldedAny(seat)) continue;
+      return seat;
+    }
+    return null;
+  }
+
+  // ── Pot calculation ──
+  // Amounts entered are TOTAL bet sizes (raise TO 150, not raise BY 150)
+  // Limp = BB, Call = match previous bet, Check/Fold = 0
+  function calcPot(){
+    var pot = 0;
+    // Big blind ante format: BB posts one ante
+    pot += ante;
+    
+    // Track each street separately
+    for(var si=0;si<STO.length;si++){
+      var st=STO[si];
+      var acts = sa[st] || [];
+      
+      // Per-seat investment on this street
+      var invested = {};
+      
+      // Preflop: SB and BB are forced bets
+      if(si === 0){
+        var sbSeat = ((dlr) % S) + 1;
+        var bbSeat = ((dlr + 1) % S) + 1;
+        invested[sbSeat] = sb;
+        invested[bbSeat] = bb;
+      }
+      
+      var currentBet = (si === 0) ? bb : 0;
+      
+      for(var ai2=0;ai2<acts.length;ai2++){
+        var a=acts[ai2];
+        var seat=a.seat;
+        if(!invested[seat]) invested[seat] = 0;
+        
+        if(a.action === "fold" || a.action === "check"){
+          // No additional money
+        } else if(a.action === "limp"){
+          // Limp = match BB
+          invested[seat] = bb;
+        } else if(a.action === "call"){
+          // Match the current bet
+          invested[seat] = currentBet;
+        } else if(a.action === "bet" || a.action === "raise" || a.action === "reraise" || a.action === "allin"){
+          var amt = a.amount || 0;
+          invested[seat] = amt;
+          if(amt > currentBet) currentBet = amt;
+        }
+      }
+      
+      // Sum all investments on this street
+      for(var s2 in invested){
+        pot += invested[s2];
+      }
+    }
+    return pot;
+  }
+  var potSize = calcPot();
+
+  // ── Card placeholder icon (pure CSS) ──
+  function cardIcon(){
+    return h("div",{style:{
+      width:20,height:26,
+      borderRadius:3,
+      border:"1.5px solid rgba(255,255,255,.25)",
+      background:"rgba(255,255,255,.05)",
+      position:"relative",
+      flexShrink:0
+    }},
+      h("div",{style:{
+        position:"absolute",top:"50%",left:"50%",
+        transform:"translate(-50%,-50%)",
+        width:8,height:8,
+        borderRadius:"50%",
+        border:"1.5px solid rgba(255,255,255,.2)"
+      }})
+    );
+  }
+
+  // ── Build header ──
+  var header=h("div",{style:{flexShrink:0,background:"#0f1d33",padding:"8px 12px"}},
+    // Top row: Hand # + buttons
+    h("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8}},
+      h("span",{style:{fontSize:18,fontWeight:800,color:"#ff6b2b",fontFamily:"var(--fc)",letterSpacing:1}},"#"+(hands.length+1)),
+      h("div",{style:{display:"flex",gap:5}},
+        h("button",{onClick:rst,style:btn("rgba(255,255,255,.08)","rgba(255,255,255,.7)")},"CLR"),
+        h("button",{onClick:sav,style:btn("#ff6b2b","#fff")},"SAVE"),
+        h("button",{onClick:function(){setHist(!hist)},style:btn(hist?"#ff6b2b":"rgba(255,255,255,.08)",hist?"#fff":"rgba(255,255,255,.7)")},
+          hist?"HAND":"HIST"))
+    ),
+    // Main area: left (blinds + cards) + right (pot box)
+    h("div",{style:{display:"flex",gap:10,alignItems:"stretch"}},
+      // Left column
+      h("div",{style:{flex:1,minWidth:0}},
+        // Blinds + Hero + Dealer
+        h("div",{style:{display:"flex",gap:5,alignItems:"center",flexWrap:"wrap",marginBottom:6}},
+          h("span",{style:{fontSize:10,fontWeight:700,color:"rgba(255,255,255,.5)",letterSpacing:1,fontFamily:"var(--fc)"}},"SB"),
+          h("input",{type:"number",value:sb,onChange:function(e){setSb(parseInt(e.target.value)||0)},style:ni}),
+          h("span",{style:{fontSize:10,fontWeight:700,color:"rgba(255,255,255,.5)",letterSpacing:1,fontFamily:"var(--fc)"}},"BB"),
+          h("input",{type:"number",value:bb,onChange:function(e){var v=parseInt(e.target.value)||0;setBb(v);setAnte(v)},style:ni}),
+          h("span",{style:{fontSize:10,fontWeight:700,color:"rgba(255,255,255,.5)",letterSpacing:1,fontFamily:"var(--fc)"}},"ANTE"),
+          h("input",{type:"number",value:ante,onChange:function(e){setAnte(parseInt(e.target.value)||0)},style:ni}),
+          h("span",{style:{fontSize:10,fontWeight:700,color:"rgba(255,255,255,.5)",letterSpacing:1,fontFamily:"var(--fc)",marginLeft:4}},"HERO"),
+          h("select",{value:hero,onChange:function(e){setHero(parseInt(e.target.value))},style:{
+            height:32,border:"none",borderRadius:6,padding:"0 4px",
+            fontSize:15,background:"transparent",color:"#ffc145",fontWeight:800,
+            fontFamily:"var(--fm)",outline:"none",width:36}},
+            sns.map(function(n){return h("option",{key:n,value:n},n)})),
+          h("span",{style:{fontSize:10,fontWeight:700,color:"rgba(255,255,255,.5)",letterSpacing:1,fontFamily:"var(--fc)",marginLeft:2}},"D"),
+          h("select",{value:dlr,onChange:function(e){setDlr(parseInt(e.target.value));setSel(null);setPa(null)},style:{
+            height:32,border:"none",borderRadius:6,padding:"0 4px",
+            fontSize:15,background:"transparent",color:"#ffc145",fontWeight:800,
+            fontFamily:"var(--fm)",outline:"none",width:36}},
+            sns.map(function(n){return h("option",{key:n,value:n},n)}))
+        ),
+        // Cards row
+        h("div",{style:{display:"flex",alignItems:"center",gap:4,flexWrap:"wrap"}},
+          h("span",{style:{fontSize:10,fontWeight:800,color:"#ffc145",letterSpacing:1,fontFamily:"var(--fc)"}},"HERO"),
+          h(CP,{value:heroCards.c1,onChange:function(v){setHeroCards(function(p){return{c1:v,c2:p.c2}})},label:cardIcon(),usedCards:usedCards}),
+          h(CP,{value:heroCards.c2,onChange:function(v){setHeroCards(function(p){return{c1:p.c1,c2:v}})},label:cardIcon(),usedCards:usedCards}),
+          h("div",{style:{width:1,height:20,background:"rgba(255,255,255,.15)",margin:"0 4px"}}),
+          h("span",{style:{fontSize:10,fontWeight:800,color:"#60a5fa",letterSpacing:1,fontFamily:"var(--fc)"}},"FLOP"),
+          h(CP,{value:brd.f1,onChange:function(v){setBrd(function(b){return{f1:v,f2:b.f2,f3:b.f3,turn:b.turn,river:b.river}})},label:cardIcon(),usedCards:usedCards}),
+          h(CP,{value:brd.f2,onChange:function(v){setBrd(function(b){return{f1:b.f1,f2:v,f3:b.f3,turn:b.turn,river:b.river}})},label:cardIcon(),usedCards:usedCards}),
+          h(CP,{value:brd.f3,onChange:function(v){setBrd(function(b){return{f1:b.f1,f2:b.f2,f3:v,turn:b.turn,river:b.river}})},label:cardIcon(),usedCards:usedCards}),
+          h("span",{style:{fontSize:10,fontWeight:800,color:"#ff6b2b",letterSpacing:1,fontFamily:"var(--fc)",marginLeft:4}},"T"),
+          h(CP,{value:brd.turn,onChange:function(v){setBrd(function(b){return{f1:b.f1,f2:b.f2,f3:b.f3,turn:v,river:b.river}})},label:cardIcon(),usedCards:usedCards,align:"right"}),
+          h("span",{style:{fontSize:10,fontWeight:800,color:"#e2e8f0",letterSpacing:1,fontFamily:"var(--fc)",marginLeft:4}},"R"),
+          h(CP,{value:brd.river,onChange:function(v){setBrd(function(b){return{f1:b.f1,f2:b.f2,f3:b.f3,turn:b.turn,river:v}})},label:cardIcon(),usedCards:usedCards,align:"right"})
+        )
+      ),
+      // Right column: POT box
+      h("div",{style:{
+        flexShrink:0,width:72,
+        background:"rgba(255,193,69,.08)",
+        border:"2px solid rgba(255,193,69,.25)",
+        borderRadius:10,
+        display:"flex",flexDirection:"column",
+        alignItems:"center",justifyContent:"center",
+        padding:"6px 4px"
+      }},
+        h("div",{style:{fontSize:24,fontWeight:800,color:"#ffc145",fontFamily:"var(--fm)",
+          lineHeight:1,letterSpacing:1}},potSize),
+        h("div",{style:{fontSize:10,fontWeight:700,color:"rgba(255,193,69,.5)",
+          fontFamily:"var(--fc)",letterSpacing:2,marginTop:3}},"POT")
+      )
+    )
+  );
+
+  // ── Build history view ──
+  function buildHistory(){
+    if(!hands.length) return h("div",{style:{textAlign:"center",padding:60,color:"rgba(255,255,255,.3)",fontSize:15,fontFamily:"var(--fc)",letterSpacing:1}},"NO HANDS RECORDED");
+    return hands.slice().reverse().map(function(hd,idx){
+      var bs=[hd.board.f1,hd.board.f2,hd.board.f3,hd.board.turn,hd.board.river].filter(Boolean);
+      var pm=getPos(hd.dlr,S);
+      var streetRows=STO.map(function(st){
+        var acts=hd.sa[st];if(!acts||!acts.length)return null;
+        return h("div",{key:st,style:{marginBottom:5}},
+          h("span",{style:{fontSize:10,fontWeight:800,color:STCR[st],background:STBG[st],
+            borderRadius:4,padding:"2px 8px",marginRight:6,fontFamily:"var(--fc)",letterSpacing:1}},STL[st]),
+          acts.map(function(a,i){return h("span",{key:i,style:{fontSize:11,fontFamily:"var(--fm)",fontWeight:700,
+            color:a.seat===hd.hero?"#ffc145":ACR[a.action],marginRight:4}},
+            "S"+a.seat+"·"+AD[a.action]+(a.amount||"")+(i<acts.length-1?" → ":""))}));
+      });
+      return h("div",{key:hd.id,style:{background:"#0f1d33",borderRadius:8,padding:"12px 14px",
+        borderLeft:"4px solid #ff6b2b",marginBottom:8,animation:"slideUp .2s ease "+(idx*.02)+"s both"}},
+        h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}},
+          h("div",{style:{display:"flex",alignItems:"center",gap:8}},
+            h("span",{style:{fontSize:20,fontWeight:800,fontFamily:"var(--fc)",color:"#ff6b2b",letterSpacing:1}},"#"+hd.num),
+            h("span",{style:{fontSize:12,fontWeight:700,color:"#ffc145",background:"rgba(255,193,69,.1)",
+              borderRadius:4,padding:"2px 8px",fontFamily:"var(--fm)"}},pm[hd.hero])),
+          h("span",{style:{fontSize:12,color:"rgba(255,255,255,.5)",fontFamily:"var(--fm)"}},
+            hd.sb+"/"+hd.bb+(hd.ante?"+"+hd.ante:""))
+        ),
+        bs.length>0?h("div",{style:{display:"flex",gap:4,marginBottom:8}},
+          bs.map(function(c,i){return h("span",{key:i,style:{fontSize:13,fontWeight:700,color:SCLR[c.suit],fontFamily:"var(--fm)",
+            background:"#162544",border:"2px solid #1e3460",borderRadius:5,padding:"2px 7px"}},
+            c.rank+SUITS[SK.indexOf(c.suit)])})):null,
+        streetRows);
+    });
+  }
+
+  // ── Build tabs ──
+  function buildTabs(){
+    return h("div",{style:{display:"flex",flexShrink:0,padding:"6px 6px 0",gap:3,alignItems:"flex-end"}},
+      STO.map(function(st){
+        var active=as_===st,cnt=stCnt(st),cards=bCards(st),clr=STCR[st];
+        var inner=[h("div",{key:"label",style:{display:"flex",alignItems:"center",gap:4}},
+          h("span",{style:{width:8,height:8,borderRadius:4,background:clr,opacity:active?1:0.4,flexShrink:0}}),
+          STL[st],
+          cnt>0?h("span",{style:{fontSize:10,fontWeight:700,fontFamily:"var(--fm)",
+            background:active?STBG[st]:"rgba(255,255,255,.08)",color:clr,
+            borderRadius:4,padding:"0 5px",minWidth:16,textAlign:"center"}},cnt):null
+        )];
+        if(active&&cards.length>0){
+          inner.push(h("div",{key:"cards",style:{display:"flex",gap:4,animation:"fadeIn .2s ease"}},
+            cards.map(function(c,i){return h("span",{key:i,style:{fontSize:12,fontWeight:700,color:SCLR[c.suit],fontFamily:"var(--fm)"}},
+              c.rank+SUITS[SK.indexOf(c.suit)])})));
+        }
+        return h("button",{key:st,onClick:function(){setAs(st);setSel(null);setPa(null);setAnimKey(function(k){return k+1})},style:{
+          flex:active?1.2:1,padding:active?"10px 6px 8px":"7px 4px 5px",
+          border:"none",borderTop:active?"3px solid "+clr:"3px solid transparent",
+          borderRadius:"8px 8px 0 0",cursor:"pointer",
+          background:active?"#162544":"#0a1628",color:clr,
+          fontFamily:"var(--fc)",fontSize:active?13:11,fontWeight:active?800:600,
+          letterSpacing:active?1:.5,textTransform:"uppercase",
+          opacity:active?1:.4,display:"flex",flexDirection:"column",alignItems:"center",gap:3,
+          transition:"all .2s ease",
+          boxShadow:active?"0 -2px 12px "+clr+"40":"none"
+        }},inner);
+      })
+    );
+  }
+
+  // ── Build seat list ──
+  function buildSeats(){
+    // Filter seatOrder to remove folded-before seats
+    var orderedSeats=seatOrder.filter(function(seat){return !isFoldedBefore(seat)});
+    return h("div",{key:"seats-"+animKey+"-"+as_+"-"+dlr,style:{flex:1,overflowY:"auto",animation:"panelSwap .25s ease"}},
+      orderedSeats.map(function(seat,idx){
+        var isH=seat===hero,isS=seat===sel;
+        var foldedThis = isFoldedAny(seat);
+        var pos=posMap[seat],acts=seatActs(seat);
+        // Get global indices for this seat's actions on this street
+        var globalIndices=[];
+        var allActs=ca;
+        for(var ai2=0;ai2<allActs.length;ai2++){
+          if(allActs[ai2].seat===seat) globalIndices.push(ai2);
+        }
+        var actBadges=acts.length>0
+          ? acts.map(function(a,i){
+              var noteKey=as_+"-"+globalIndices[i];
+              var noteVal=notes[noteKey]||"";
+              var isEditing=editingNote===noteKey;
+              var badge=h("span",{key:"b",style:{
+                  fontSize:13,fontWeight:800,fontFamily:"var(--fc)",letterSpacing:.5,
+                  color:ACR[a.action],background:ACBG[a.action],
+                  borderRadius:4,padding:"4px 10px",textTransform:"uppercase",
+                  flexShrink:0}},AL[a.action]+(a.amount?" "+a.amount:""));
+              var noteEl=null;
+              if(isEditing){
+                noteEl=h("input",{key:"n",type:"text",placeholder:"add note...",value:noteVal,autoFocus:true,
+                  onClick:function(e){e.stopPropagation()},
+                  onBlur:function(){setEditingNote(null)},
+                  onKeyDown:function(e){if(e.key==="Enter"){setEditingNote(null);e.target.blur()}},
+                  onChange:function(e){var k=noteKey;var v=e.target.value;setNotes(function(p){var n={};for(var x in p)n[x]=p[x];n[k]=v;return n})},
+                  style:{width:"100%",height:28,border:"1.5px solid rgba(255,255,255,.2)",borderRadius:4,
+                    padding:"0 8px",fontSize:12,background:"rgba(255,255,255,.06)",color:"rgba(255,255,255,.8)",
+                    outline:"none",fontFamily:"var(--fm)",marginTop:4}});
+              } else if(noteVal){
+                noteEl=h("span",{key:"n",onClick:function(e){e.stopPropagation();setEditingNote(noteKey)},style:{
+                  fontSize:11,color:"rgba(255,255,255,.5)",fontFamily:"var(--fm)",fontStyle:"italic",
+                  marginTop:3,cursor:"pointer",display:"block",width:"100%"}},noteVal);
+              } else {
+                noteEl=h("span",{key:"n",onClick:function(e){e.stopPropagation();setEditingNote(noteKey)},style:{
+                  fontSize:10,color:"rgba(255,255,255,.15)",fontFamily:"var(--fc)",
+                  marginTop:3,cursor:"pointer",display:"block"}},"+ note");
+              }
+              return h("div",{key:i,style:{animation:"fadeIn .15s ease",width:"100%"}},badge,noteEl);})
+          : [h("span",{key:"empty",style:{color:"rgba(255,255,255,.15)",fontSize:14,fontFamily:"var(--fc)"}},"—")];
+
+        // Build inline action buttons for selected seat
+        var inlineActions=null;
+        if(isS && !foldedThis){
+          var seatPos2=posMap[seat];
+          var av2=gaa(as_,ca,seatPos2);
+          if(av2.length>0 && !pa){
+            inlineActions=h("div",{style:{display:"flex",gap:4,flexWrap:"wrap",marginTop:6,animation:"slideUp .12s ease"},
+              onClick:function(e){e.stopPropagation()}},
+              av2.map(function(a){return h("button",{key:a,onClick:function(e){e.stopPropagation();tap(a)},style:{
+                flex:"1 1 auto",minWidth:50,height:38,
+                border:"1.5px solid "+ACR[a]+"40",borderRadius:6,cursor:"pointer",
+                background:ACBG[a],color:ACR[a],
+                fontSize:12,fontWeight:800,fontFamily:"var(--fc)",
+                letterSpacing:.5,textTransform:"uppercase"
+              }},AL[a])}));
+          }
+        }
+
+        return h("div",{key:seat,onClick:function(){pick(seat)},style:{
+          display:"flex",alignItems:"flex-start",gap:10,padding:"10px 12px",
+          background:isS?STBG[as_]:"transparent",
+          borderLeft:isS?"4px solid "+STCR[as_]:"4px solid transparent",
+          opacity:foldedThis?.35:1,cursor:foldedThis?"default":"pointer",transition:"all .12s",
+          animation:"seatReveal .2s ease "+(idx*0.03)+"s both"
+        }},
+          // Seat + Position
+          h("div",{style:{minWidth:56,flexShrink:0,paddingTop:2}},
+            h("div",{style:{fontSize:18,fontWeight:800,lineHeight:1,
+              color:isS?STCR[as_]:isH?"#ffc145":"rgba(255,255,255,.9)",
+              fontFamily:"var(--fc)",letterSpacing:1}},seat+(isH?" ★":"")),
+            h("div",{style:{fontSize:10,fontWeight:700,marginTop:2,fontFamily:"var(--fc)",letterSpacing:1,
+              color:pos==="BTN"?"#ffc145":(pos==="SB"||pos==="BB")?"#60a5fa":"rgba(255,255,255,.3)"}},pos)),
+          // Actions + inline buttons
+          h("div",{style:{flex:1,display:"flex",flexDirection:"column",gap:2,minHeight:24}},
+            actBadges,
+            inlineActions)
+        );
+      })
+    );
+  }
+
+  // ── Build action bar (bottom - amount input + nav only) ──
+  function buildActionBar(){
+    if(sel!==null && pa){
+      // Amount input mode
+      return h("div",{style:{display:"flex",gap:5,animation:"slideUp .12s ease"}},
+        h("span",{style:{fontSize:14,fontWeight:800,color:ACR[pa],display:"flex",alignItems:"center",
+          padding:"0 8px",fontFamily:"var(--fc)",letterSpacing:1}},AL[pa]),
+        h("input",{type:"number",placeholder:"Amount",value:ai,
+          onChange:function(e){setAi(e.target.value)},
+          onKeyDown:function(e){if(e.key==="Enter")sub()},
+          autoFocus:true,
+          style:{flex:1,height:44,border:"2px solid #1e3460",borderRadius:8,
+            padding:"0 14px",fontSize:20,background:"#162544",color:"#ff6b2b",
+            outline:"none",fontFamily:"var(--fm)",minWidth:0,fontWeight:800}}),
+        h("button",{onClick:sub,style:{height:44,border:"none",borderRadius:8,padding:"0 20px",
+          background:ACR[pa],color:"#fff",fontSize:15,fontWeight:800,cursor:"pointer",
+          fontFamily:"var(--fc)",letterSpacing:1}},"OK"),
+        h("button",{onClick:function(){setPa(null);setAi("")},style:{height:44,border:"2px solid #1e3460",
+          borderRadius:8,padding:"0 12px",background:"#162544",color:"rgba(255,255,255,.5)",
+          fontSize:12,fontWeight:700,cursor:"pointer"}},"✕"));
+    }
+    // Navigation bar
+    var kids=[];
+    if(ca.length>0){
+      kids.push(h("button",{key:"undo",onClick:undo,style:btn("rgba(255,255,255,.08)","rgba(255,255,255,.7)")},"UNDO"));
+    }
+    kids.push(h("div",{key:"spacer",style:{flex:1}}));
+    if(STO.indexOf(as_)<3){
+      var next=STO[STO.indexOf(as_)+1];
+      kids.push(h("button",{key:"adv",onClick:adv,style:{height:38,border:"none",borderRadius:8,padding:"0 16px",
+        background:STCR[next],color:"#fff",fontSize:12,fontWeight:800,cursor:"pointer",
+        fontFamily:"var(--fc)",letterSpacing:1}},"→ "+STL[next]));
+    }
+    kids.push(h("button",{key:"nxt",onClick:nextHand,style:{height:38,border:"none",borderRadius:8,padding:"0 16px",
+      background:"#ff6b2b",color:"#fff",fontSize:12,fontWeight:800,cursor:"pointer",
+      fontFamily:"var(--fc)",letterSpacing:1}},"NEXT HAND"));
+    return h("div",{style:{display:"flex",gap:6,alignItems:"center"}},kids);
+  }
+
+  // ── Build summary ──
+  function buildSummary(){
+    var bs=[brd.f1,brd.f2,brd.f3,brd.turn,brd.river].filter(Boolean);
+    var hc=[heroCards.c1,heroCards.c2].filter(Boolean);
+    var items=[];
+    // Header info
+    items.push(h("div",{key:"info",style:{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",marginBottom:12}},
+      h("span",{style:{fontSize:22,fontWeight:800,color:"#ff6b2b",fontFamily:"var(--fc)",letterSpacing:1}},"HAND #"+(hands.length+1)),
+      h("span",{style:{fontSize:13,fontWeight:700,color:"rgba(255,255,255,.5)",fontFamily:"var(--fm)"}},
+        sb+"/"+bb+(ante?"+"+ante:"")),
+      h("span",{style:{fontSize:13,fontWeight:700,color:"#ffc145",fontFamily:"var(--fc)"}},"HERO: SEAT "+hero),
+      h("span",{style:{fontSize:13,fontWeight:700,color:"#ffc145",fontFamily:"var(--fc)"}},"POT: "+potSize)
+    ));
+    // Hero cards
+    if(hc.length>0){
+      items.push(h("div",{key:"hero",style:{display:"flex",gap:6,alignItems:"center",marginBottom:10}},
+        h("span",{style:{fontSize:11,fontWeight:700,color:"rgba(255,255,255,.4)",fontFamily:"var(--fc)",letterSpacing:1}},"HERO CARDS"),
+        hc.map(function(c,i){return h("span",{key:i,style:{fontSize:15,fontWeight:800,color:SCLR[c.suit],fontFamily:"var(--fm)"}},
+          c.rank+SUITS[SK.indexOf(c.suit)])})
+      ));
+    }
+    // Board
+    if(bs.length>0){
+      items.push(h("div",{key:"board",style:{display:"flex",gap:6,alignItems:"center",marginBottom:12}},
+        h("span",{style:{fontSize:11,fontWeight:700,color:"rgba(255,255,255,.4)",fontFamily:"var(--fc)",letterSpacing:1}},"BOARD"),
+        bs.map(function(c,i){return h("span",{key:i,style:{fontSize:15,fontWeight:800,color:SCLR[c.suit],fontFamily:"var(--fm)"}},
+          c.rank+SUITS[SK.indexOf(c.suit)])})
+      ));
+    }
+    // Street actions
+    STO.forEach(function(st){
+      var acts=sa[st];
+      if(!acts||!acts.length) return;
+      items.push(h("div",{key:st,style:{marginBottom:10}},
+        h("div",{style:{fontSize:12,fontWeight:800,color:STCR[st],fontFamily:"var(--fc)",letterSpacing:1,marginBottom:4}},STL[st]),
+        acts.map(function(a,i){
+          var pos=posMap[a.seat];
+          var noteKey=st+"-"+i;
+          var noteVal=notes[noteKey]||"";
+          return h("div",{key:i,style:{display:"flex",alignItems:"center",gap:6,padding:"3px 0"}},
+            h("span",{style:{fontSize:12,fontWeight:700,color:a.seat===hero?"#ffc145":"rgba(255,255,255,.6)",
+              fontFamily:"var(--fm)",minWidth:40}},"S"+a.seat),
+            h("span",{style:{fontSize:10,fontWeight:700,color:"rgba(255,255,255,.3)",fontFamily:"var(--fc)",
+              minWidth:36}},pos),
+            h("span",{style:{fontSize:12,fontWeight:800,color:ACR[a.action],fontFamily:"var(--fc)",
+              letterSpacing:.5,textTransform:"uppercase"}},AL[a.action]+(a.amount?" "+a.amount:"")),
+            noteVal?h("span",{style:{fontSize:10,color:"rgba(255,255,255,.35)",fontFamily:"var(--fm)",
+              fontStyle:"italic",marginLeft:4}},noteVal):null
+          );
+        })
+      ));
+    });
+    // Buttons
+    items.push(h("div",{key:"btns",style:{display:"flex",gap:8,marginTop:12}},
+      h("button",{onClick:function(){setShowSummary(false)},style:{flex:1,height:44,border:"2px solid rgba(255,255,255,.15)",
+        borderRadius:8,background:"transparent",color:"rgba(255,255,255,.7)",fontSize:13,fontWeight:800,
+        cursor:"pointer",fontFamily:"var(--fc)",letterSpacing:1}},"BACK"),
+      h("button",{onClick:nextHand,style:{flex:1,height:44,border:"none",borderRadius:8,
+        background:"#ff6b2b",color:"#fff",fontSize:13,fontWeight:800,
+        cursor:"pointer",fontFamily:"var(--fc)",letterSpacing:1}},"NEXT HAND")
+    ));
+    return items;
+  }
+
+  // ── Compose ──
+  var body;
+  if(hist){
+    body=h("div",{style:{flex:1,overflowY:"auto",padding:10}},buildHistory());
+  } else if(showSummary){
+    body=h("div",{style:{flex:1,overflowY:"auto",padding:14,animation:"panelSwap .25s ease"}},buildSummary());
+  } else {
+    body=h("div",{style:{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}},
+      buildTabs(),
+      h("div",{style:{flex:1,display:"flex",flexDirection:"column",overflow:"hidden",
+        background:"#162544",margin:"0 6px",borderRadius:"0 0 8px 8px",
+        borderTop:"2px solid "+STCR[as_],transition:"border-color .3s ease"}},
+        buildSeats(),
+        h("div",{style:{flexShrink:0,padding:"10px 12px 14px",background:"#0f1d33"}},
+          buildActionBar()
+        )
+      )
+    );
+  }
+
+  return h("div",{style:{height:"100vh",background:"#0a1628",color:"#fff",
+    fontFamily:"var(--fb)",display:"flex",flexDirection:"column",overflow:"hidden"}},
+    header,body
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+</script>
+</body>
+</html>
